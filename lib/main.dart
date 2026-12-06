@@ -148,7 +148,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   List<RegistroHistorial> _historial = [];
   final List<ItemVenta> _carrito = [];
 
-  // Estado de Caja / Turno
   bool _cajaAbierta = false;
   int _baseCaja = 0;
   int _ventasTurno = 0;
@@ -387,7 +386,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       }
     }
   }
-
+// --- PEGAR PARTE 2 AQUI ---
   bool get _puedeEditarCatalogo {
     if (!_modoCompartido) return true;
     if (_esDueno) return true;
@@ -704,223 +703,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 }
-// --- PEGAR PARTE 2 AQUI ---
-class CatalogoTab extends StatefulWidget {
-  final List<Producto> productos;
-  final bool puedeEditar;
-  final String estadoNube;
-  final bool sincronizando;
-  final VoidCallback onSincronizar;
-  final Future<void> Function(Producto nuevo, {Producto? anterior})
-      onGuardarProducto;
-  final Future<void> Function(Producto prod) onEliminarProducto;
-  final void Function(Producto prod) onAgregarAlCarrito;
 
-  const CatalogoTab({
-    super.key,
-    required this.productos,
-    required this.puedeEditar,
-    required this.estadoNube,
-    required this.sincronizando,
-    required this.onSincronizar,
-    required this.onGuardarProducto,
-    required this.onEliminarProducto,
-    required this.onAgregarAlCarrito,
-  });
-
-  @override
-  State<CatalogoTab> createState() => _CatalogoTabState();
-}
-
-class _CatalogoTabState extends State<CatalogoTab> {
-  String _busqueda = '';
-
-  Future<void> _abrirEscaner() async {
-    final codigo = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(builder: (_) => const EscanerScreen()),
-    );
-    if (codigo == null || codigo.isEmpty || !mounted) return;
-
-    final existente = widget.productos
-        .where((p) => p.codigo.toLowerCase() == codigo.toLowerCase())
-        .toList();
-
-    if (existente.isNotEmpty) {
-      _mostrarDialogoProducto(producto: existente.first);
-    } else if (widget.puedeEditar) {
-      _mostrarDialogoProducto(codigoInicial: codigo);
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              'Código $codigo no encontrado (Modo Invitado de solo lectura)'),
-        ),
-      );
-    }
-  }
-
-  void _mostrarDialogoProducto({Producto? producto, String codigoInicial = ''}) {
-    final nombreCtrl = TextEditingController(text: producto?.nombre ?? '');
-    final precioCtrl = TextEditingController(
-        text: producto != null ? producto.precio.toString() : '');
-    final codigoCtrl =
-        TextEditingController(text: producto?.codigo ?? codigoInicial);
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(producto == null ? 'Nuevo Producto' : 'Editar Producto'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nombreCtrl,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'Nombre del producto *',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: precioCtrl,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  labelText: 'Precio en pesos (COP) *',
-                  prefixText: '\$ ',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: codigoCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Código de barras (opcional)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final nombre = nombreCtrl.text.trim();
-              final precio = int.tryParse(precioCtrl.text.trim()) ?? 0;
-              if (nombre.isEmpty || precio <= 0) return;
-
-              final nuevo = Producto(
-                id: producto?.id ??
-                    '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}',
-                codigo: codigoCtrl.text.trim(),
-                nombre: nombre,
-                precio: precio,
-                updatedAt: DateTime.now().millisecondsSinceEpoch,
-              );
-              widget.onGuardarProducto(nuevo, anterior: producto);
-              Navigator.pop(ctx);
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final filtrados = widget.productos.where((p) {
-      final q = _busqueda.toLowerCase();
-      return p.nombre.toLowerCase().contains(q) ||
-          p.codigo.toLowerCase().contains(q);
-    }).toList();
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Mis Precios'),
-        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-        actions: [
-          IconButton(
-            tooltip: 'Escanear código',
-            icon: const Icon(Icons.qr_code_scanner),
-            onPressed: _abrirEscaner,
-          ),
-          IconButton(
-            tooltip: 'Sincronizar',
-            icon: widget.sincronizando
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.sync),
-            onPressed: widget.onSincronizar,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            color: Colors.teal.shade50,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Row(
-              children: [
-                Icon(
-                  widget.puedeEditar ? Icons.verified_user : Icons.visibility,
-                  size: 16,
-                  color: Colors.teal.shade800,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    '${widget.estadoNube} • ${widget.productos.length} productos',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.teal.shade900,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(10),
-            child: TextField(
-              onChanged: (v) => setState(() => _busqueda = v),
-              decoration: InputDecoration(
-                hintText: 'Buscar por nombre o código...',
-                prefixIcon: const Icon(Icons.search),
-                isDense: true,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: filtrados.isEmpty
-                ? Center(
-                    child: Text(
-                      widget.productos.isEmpty
-                          ? 'Aún no tienes productos.\nToca "+ Nuevo" para agregar el primero.'
-                          : 'No se encontraron productos con "$_busqueda"',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.grey),
-                    ),
-                  )
-                : ListView.separated(
-                    itemCount: filtrados.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (ctx, i) {
 class CatalogoTab extends StatefulWidget {
   final List<Producto> productos;
   final bool puedeEditar;
@@ -1057,7 +840,7 @@ class _CatalogoTabState extends State<CatalogoTab> {
       );
     }
   }
-
+// --- PEGAR PARTE 3 AQUI ---
   void _mostrarDialogoProducto({Producto? producto, String codigoInicial = ''}) {
     final nombreCtrl = TextEditingController(text: producto?.nombre ?? '');
     final precioCtrl = TextEditingController(
@@ -1530,7 +1313,7 @@ class _CajeroTabState extends State<CajeroTab> {
       ),
     );
   }
-// --- PEGAR PARTE 3 AQUI ---
+// --- PEGAR PARTE 4 AQUI ---
   Future<void> _escanearParaCaja() async {
     final codigo = await Navigator.push<String>(
       context,
@@ -2125,7 +1908,7 @@ class HistorialTab extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    '${item.detalle}\n${formatearFecha(item.timestamp)} •${item.autor}',
+                    '${item.detalle}\n${formatearFecha(item.timestamp)} • ${item.autor}',
                   ),
                   isThreeLine: true,
                 );
@@ -2270,7 +2053,7 @@ class _NubeCopiaTabState extends State<NubeCopiaTab> {
       ),
     );
   }
-
+// --- PEGAR TRAMO B AQUI ---
   @override
   Widget build(BuildContext context) {
     return Scaffold(
