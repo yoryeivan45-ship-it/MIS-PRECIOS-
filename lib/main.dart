@@ -147,7 +147,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   List<Producto> _productos = [];
   List<RegistroHistorial> _historial = [];
   final List<ItemVenta> _carrito = [];
-  int _numeroCliente = 1;
+
+  // Estado de Caja / Turno
+  bool _cajaAbierta = false;
+  int _baseCaja = 0;
+  int _ventasTurno = 0;
+  int _comprasTurno = 0;
+  int _personasTurno = 0;
+  int _inicioTurnoMs = 0;
 
   bool _modoCompartido = false;
   bool _esDueno = true;
@@ -181,6 +188,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _historial = decoded.map((e) => RegistroHistorial.fromJson(e)).toList();
     }
 
+    _cajaAbierta = prefs.getBool('caja_abierta') ?? false;
+    _baseCaja = prefs.getInt('base_caja') ?? 0;
+    _ventasTurno = prefs.getInt('ventas_turno') ?? 0;
+    _comprasTurno = prefs.getInt('compras_turno') ?? 0;
+    _personasTurno = prefs.getInt('personas_turno') ?? 0;
+    _inicioTurnoMs = prefs.getInt('inicio_turno_ms') ?? 0;
+
     _modoCompartido = prefs.getBool('modo_compartido') ?? false;
     _esDueno = prefs.getBool('es_dueno') ?? true;
     _invitadoPuedeEditar = prefs.getBool('invitado_puede_editar') ?? false;
@@ -192,7 +206,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     _nombreDispositivo =
         prefs.getString('nombre_dispositivo') ?? (_esDueno ? 'Dueño' : 'Invitado');
     _hayCambiosPendientes = prefs.getBool('cambios_pendientes') ?? false;
-    _numeroCliente = prefs.getInt('numero_cliente') ?? 1;
 
     _actualizarTextoEstado();
     if (mounted) setState(() {});
@@ -200,6 +213,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     if (_modoCompartido && _codigoTienda.isNotEmpty) {
       await _sincronizarConNube();
     }
+  }
+
+  Future<void> _guardarEstadoCaja() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('caja_abierta', _cajaAbierta);
+    await prefs.setInt('base_caja', _baseCaja);
+    await prefs.setInt('ventas_turno', _ventasTurno);
+    await prefs.setInt('compras_turno', _comprasTurno);
+    await prefs.setInt('personas_turno', _personasTurno);
+    await prefs.setInt('inicio_turno_ms', _inicioTurnoMs);
   }
 
   Future<void> _guardarLocal({bool marcarPendiente = false}) async {
@@ -450,25 +473,85 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     setState(() {});
   }
 
+  Future<void> _abrirCajaTurno(int baseInicial) async {
+    _cajaAbierta = true;
+    _baseCaja = baseInicial;
+    _ventasTurno = 0;
+    _comprasTurno = 0;
+    _personasTurno = 0;
+    _inicioTurnoMs = DateTime.now().millisecondsSinceEpoch;
+    _carrito.clear();
+
+    _agregarRegistroHistorial(
+      tipo: 'creado',
+      titulo: 'Apertura de caja',
+      detalle: 'Base inicial: ${formatearCOP(baseInicial)}',
+    );
+
+    await _guardarEstadoCaja();
+    await _guardarLocal(marcarPendiente: true);
+    setState(() {});
+    _sincronizarConNube();
+  }
+
+  Future<void> _registrarCompraGasto(String concepto, int valor) async {
+    _comprasTurno += valor;
+    _agregarRegistroHistorial(
+      tipo: 'eliminado',
+      titulo: 'Compra / Gasto en caja: $concepto',
+      detalle: 'Valor pagado: ${formatearCOP(valor)}',
+    );
+    await _guardarEstadoCaja();
+    await _guardarLocal(marcarPendiente: true);
+    setState(() {});
+    _sincronizarConNube();
+  }
+
   Future<void> _finalizarVentaCliente(int totalVenta, int recibido) async {
     final resumenItems = _carrito
         .map((i) => '${i.cantidad}x ${i.producto.nombre}')
         .join(', ');
     final devuelta = recibido > 0 ? recibido - totalVenta : 0;
 
+    if (_cajaAbierta) {
+      _ventasTurno += totalVenta;
+      _personasTurno += 1;
+      await _guardarEstadoCaja();
+    }
+
     _agregarRegistroHistorial(
       tipo: 'venta',
-      titulo: 'Venta Cliente #$_numeroCliente • ${formatearCOP(totalVenta)}',
+      titulo: 'Venta a Cliente • ${formatearCOP(totalVenta)}',
       detalle: recibido > 0
           ? '$resumenItems (Pagó: ${formatearCOP(recibido)} • Devuelta: ${formatearCOP(devuelta)})'
           : resumenItems,
     );
 
     _carrito.clear();
-    _numeroCliente++;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('numero_cliente', _numeroCliente);
+    await _guardarLocal(marcarPendiente: true);
+    setState(() {});
+    _sincronizarConNube();
+  }
 
+  Future<void> _cerrarCajaTurno() async {
+    final gananciaNeta = _ventasTurno - _comprasTurno;
+    final efectivoEnCaja = _baseCaja + gananciaNeta;
+
+    _agregarRegistroHistorial(
+      tipo: 'venta',
+      titulo: 'Cierre de caja • Ganancia: ${formatearCOP(gananciaNeta)}',
+      detalle:
+          'Clientes: $_personasTurno • Ventas: ${formatearCOP(_ventasTurno)} • Compras: ${formatearCOP(_comprasTurno)} • Base: ${formatearCOP(_baseCaja)} • Total en caja: ${formatearCOP(efectivoEnCaja)}',
+    );
+
+    _cajaAbierta = false;
+    _baseCaja = 0;
+    _ventasTurno = 0;
+    _comprasTurno = 0;
+    _personasTurno = 0;
+    _carrito.clear();
+
+    await _guardarEstadoCaja();
     await _guardarLocal(marcarPendiente: true);
     setState(() {});
     _sincronizarConNube();
@@ -489,7 +572,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           _agregarAlCarrito(prod);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('${prod.nombre} agregado a Cliente #$_numeroCliente'),
+              content: Text('${prod.nombre} agregado a Clientes'),
               duration: const Duration(seconds: 1),
             ),
           );
@@ -498,7 +581,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       CajeroTab(
         productos: _productos,
         carrito: _carrito,
-        numeroCliente: _numeroCliente,
+        cajaAbierta: _cajaAbierta,
+        baseCaja: _baseCaja,
+        ventasTurno: _ventasTurno,
+        comprasTurno: _comprasTurno,
+        personasTurno: _personasTurno,
+        onAbrirCaja: _abrirCajaTurno,
+        onRegistrarCompra: _registrarCompraGasto,
+        onCerrarCaja: _cerrarCajaTurno,
         onAgregarProducto: _agregarAlCarrito,
         onCambiarCantidad: (index, delta) {
           setState(() {
@@ -614,7 +704,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 }
-// --- CONTINUAR AQUI CON PARTE 2 ---
+// --- PEGAR PARTE 2 AQUI ---
 class CatalogoTab extends StatefulWidget {
   final List<Producto> productos;
   final bool puedeEditar;
@@ -901,7 +991,14 @@ class _CatalogoTabState extends State<CatalogoTab> {
 class CajeroTab extends StatefulWidget {
   final List<Producto> productos;
   final List<ItemVenta> carrito;
-  final int numeroCliente;
+  final bool cajaAbierta;
+  final int baseCaja;
+  final int ventasTurno;
+  final int comprasTurno;
+  final int personasTurno;
+  final Future<void> Function(int baseInicial) onAbrirCaja;
+  final Future<void> Function(String concepto, int valor) onRegistrarCompra;
+  final Future<void> Function() onCerrarCaja;
   final void Function(Producto prod, {int cantidad}) onAgregarProducto;
   final void Function(int index, int delta) onCambiarCantidad;
   final VoidCallback onVaciarCarrito;
@@ -911,7 +1008,14 @@ class CajeroTab extends StatefulWidget {
     super.key,
     required this.productos,
     required this.carrito,
-    required this.numeroCliente,
+    required this.cajaAbierta,
+    required this.baseCaja,
+    required this.ventasTurno,
+    required this.comprasTurno,
+    required this.personasTurno,
+    required this.onAbrirCaja,
+    required this.onRegistrarCompra,
+    required this.onCerrarCaja,
     required this.onAgregarProducto,
     required this.onCambiarCantidad,
     required this.onVaciarCarrito,
@@ -930,6 +1034,191 @@ class _CajeroTabState extends State<CajeroTab> {
   int get _totalCuenta =>
       widget.carrito.fold(0, (suma, item) => suma + item.subtotal);
 
+  void _mostrarDialogoAbrirCaja() {
+    final baseCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Comenzar turno / Abrir caja'),
+        content: TextField(
+          controller: baseCtrl,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Base inicial en caja (opcional)',
+            hintText: 'Ej. 50000',
+            prefixText: '\$ ',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              final base = int.tryParse(baseCtrl.text.trim()) ?? 0;
+              await widget.onAbrirCaja(base);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('Comenzar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _mostrarDialogoCompraGasto() {
+    final conceptoCtrl = TextEditingController();
+    final valorCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Registrar compra / gasto'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: conceptoCtrl,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: '¿Qué compraste o pagaste?',
+                hintText: 'Ej. Surtido gaseosas, bolsas, domicilio',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: valorCtrl,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Valor pagado',
+                prefixText: '\$ ',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final concepto = conceptoCtrl.text.trim().isEmpty
+                  ? 'Compra / Gasto'
+                  : conceptoCtrl.text.trim();
+              final valor = int.tryParse(valorCtrl.text.trim()) ?? 0;
+              if (valor <= 0) return;
+              await widget.onRegistrarCompra(concepto, valor);
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                        'Compra registrada: ${formatearCOP(valor)} ($concepto)'),
+                    backgroundColor: Colors.orange.shade800,
+                  ),
+                );
+              }
+            },
+            child: const Text('Guardar compra'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _mostrarDialogoFinalizarCaja() {
+    final ganancia = widget.ventasTurno - widget.comprasTurno;
+    final totalEfectivo = widget.baseCaja + ganancia;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.summarize, color: Colors.teal),
+            SizedBox(width: 8),
+            Text('Resumen del turno'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _filaResumen('Personas que vinieron:', '${widget.personasTurno}',
+                negrita: true),
+            const Divider(),
+            _filaResumen('Base inicial:', formatearCOP(widget.baseCaja)),
+            _filaResumen('Total ventas:', formatearCOP(widget.ventasTurno),
+                color: Colors.green.shade700),
+            _filaResumen('Total compras:', formatearCOP(widget.comprasTurno),
+                color: Colors.red.shade700),
+            const Divider(),
+            _filaResumen('Ganancia (Ventas - Compras):', formatearCOP(ganancia),
+                negrita: true,
+                color: ganancia >= 0
+                    ? Colors.teal.shade800
+                    : Colors.red.shade800),
+            const SizedBox(height: 6),
+            _filaResumen(
+                'Total efectivo en cajón:', formatearCOP(totalEfectivo),
+                negrita: true),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Seguir en turno'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () async {
+              await widget.onCerrarCaja();
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Turno finalizado y guardado en el Historial'),
+                    backgroundColor: Colors.teal,
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.stop_circle),
+            label: const Text('Finalizar caja'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _filaResumen(String etiqueta, String valor,
+      {bool negrita = false, Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(etiqueta,
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: negrita ? FontWeight.bold : FontWeight.normal)),
+          Text(valor,
+              style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: negrita ? FontWeight.bold : FontWeight.w600,
+                  color: color)),
+        ],
+      ),
+    );
+  }
+// --- PEGAR PARTE 3 AQUI ---
   Future<void> _escanearParaCaja() async {
     final codigo = await Navigator.push<String>(
       context,
@@ -1018,6 +1307,7 @@ class _CajeroTabState extends State<CajeroTab> {
     final total = _totalCuenta;
     final recibido = int.tryParse(_pagoRecibidoCtrl.text.trim()) ?? 0;
     final devuelta = recibido - total;
+    final gananciaActual = widget.ventasTurno - widget.comprasTurno;
 
     final sugerencias = _filtroRapido.isEmpty
         ? <Producto>[]
@@ -1030,9 +1320,30 @@ class _CajeroTabState extends State<CajeroTab> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Cliente #${widget.numeroCliente}'),
+        title: const Text('Clientes'),
         backgroundColor: Theme.of(context).colorScheme.primaryContainer,
         actions: [
+          if (!widget.cajaAbierta)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: FilledButton.icon(
+                onPressed: _mostrarDialogoAbrirCaja,
+                icon: const Icon(Icons.play_arrow, size: 18),
+                label: const Text('Comenzar'),
+              ),
+            )
+          else ...[
+            IconButton(
+              tooltip: 'Registrar compra/gasto',
+              icon: const Icon(Icons.shopping_bag_outlined),
+              onPressed: _mostrarDialogoCompraGasto,
+            ),
+            IconButton(
+              tooltip: 'Finalizar caja y ver resumen',
+              icon: const Icon(Icons.stop_circle, color: Colors.red),
+              onPressed: _mostrarDialogoFinalizarCaja,
+            ),
+          ],
           IconButton(
             tooltip: 'Cobro rápido manual',
             icon: const Icon(Icons.flash_on),
@@ -1057,6 +1368,58 @@ class _CajeroTabState extends State<CajeroTab> {
       ),
       body: Column(
         children: [
+          if (widget.cajaAbierta)
+            Container(
+              width: double.infinity,
+              color: Colors.teal.shade50,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Clientes: ${widget.personasTurno} • Ventas: ${formatearCOP(widget.ventasTurno)}',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.teal.shade900),
+                  ),
+                  Text(
+                    'Ganancia: ${formatearCOP(gananciaActual)}',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: gananciaActual >= 0
+                            ? Colors.green.shade800
+                            : Colors.red.shade800),
+                  ),
+                ],
+              ),
+            )
+          else
+            InkWell(
+              onTap: _mostrarDialogoAbrirCaja,
+              child: Container(
+                width: double.infinity,
+                color: Colors.amber.shade100,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: const Row(
+                  children: [
+                    Icon(Icons.info_outline, size: 16, color: Colors.brown),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Caja cerrada • Toca "Comenzar" arriba para contar ventas, compras y clientes del turno.',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.brown),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
             child: TextField(
@@ -1166,194 +1529,193 @@ class _CajeroTabState extends State<CajeroTab> {
                         child: Row(
                           children: [
                             Expanded(
-                                flex: 4,
-                                child: Text(
-                                  item.producto.nombre,
-                                  style: const TextStyle(
-                                      fontSize: 13, fontWeight: FontWeight.w500),
-                                ),
+                              flex: 4,
+                              child: Text(
+                                item.producto.nombre,
+                                style: const TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w500),
                               ),
-                              Expanded(
-                                flex: 2,
-                                child: Text(
-                                  formatearCOP(item.producto.precio),
-                                  textAlign: TextAlign.right,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 3,
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    InkWell(
-                                      onTap: () =>
-                                          widget.onCambiarCantidad(i, -1),
-                                      child: const Padding(
-                                        padding: EdgeInsets.all(4),
-                                        child: Icon(Icons.remove_circle_outline,
-                                            size: 20, color: Colors.red),
-                                      ),
-                                    ),
-                                    Text(
-                                      '${item.cantidad}',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14),
-                                    ),
-                                    InkWell(
-                                      onTap: () => widget.onCambiarCantidad(i, 1),
-                                      child: const Padding(
-                                        padding: EdgeInsets.all(4),
-                                        child: Icon(Icons.add_circle_outline,
-                                            size: 20, color: Colors.teal),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Expanded(
-                                flex: 3,
-                                child: Text(
-                                  formatearCOP(item.subtotal),
-                                  textAlign: TextAlign.right,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.bold, fontSize: 13),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-            ),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.grey.shade100,
-                border: Border(top: BorderSide(color: Colors.grey.shade300)),
-              ),
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'TOTAL A PAGAR:',
-                        style:
-                            TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        formatearCOP(total),
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.teal,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _pagoRecibidoCtrl,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly
-                          ],
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Cliente paga con',
-                            prefixText: '\$ ',
-                            isDense: true,
-                            filled: true,
-                            fillColor: Colors.white,
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: recibido == 0
-                                ? Colors.white
-                                : (devuelta >= 0
-                                    ? Colors.green.shade50
-                                    : Colors.red.shade50),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: recibido == 0
-                                  ? Colors.grey.shade400
-                                  : (devuelta >= 0 ? Colors.green : Colors.red),
                             ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                recibido == 0
-                                    ? 'Devuelta'
-                                    : (devuelta >= 0 ? 'Devuelta' : 'Falta'),
-                                style: const TextStyle(fontSize: 11),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                formatearCOP(item.producto.precio),
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(fontSize: 12),
                               ),
-                              Text(
-                                recibido == 0
-                                    ? '\$ 0'
-                                    : formatearCOP(devuelta.abs()),
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                  color: recibido == 0
-                                      ? Colors.black87
-                                      : (devuelta >= 0
-                                          ? Colors.green.shade800
-                                          : Colors.red.shade800),
-                                ),
+                            ),
+                            Expanded(
+                              flex: 3,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  InkWell(
+                                    onTap: () =>
+                                        widget.onCambiarCantidad(i, -1),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(4),
+                                      child: Icon(Icons.remove_circle_outline,
+                                          size: 20, color: Colors.red),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${item.cantidad}',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14),
+                                  ),
+                                  InkWell(
+                                    onTap: () => widget.onCambiarCantidad(i, 1),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(4),
+                                      child: Icon(Icons.add_circle_outline,
+                                          size: 20, color: Colors.teal),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                            ),
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                formatearCOP(item.subtotal),
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold, fontSize: 13),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              border: Border(top: BorderSide(color: Colors.grey.shade300)),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'TOTAL A PAGAR:',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    Text(
+                      formatearCOP(total),
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.teal,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _pagoRecibidoCtrl,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly
+                        ],
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: 'Cliente paga con',
+                          prefixText: '\$ ',
+                          isDense: true,
+                          filled: true,
+                          fillColor: Colors.white,
+                          border: OutlineInputBorder(),
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: widget.carrito.isEmpty
-                          ? null
-                          : () async {
-                              await widget.onCerrarVenta(total, recibido);
-                              _pagoRecibidoCtrl.clear();
-                              if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                        'Venta registrada. Listo para Cliente #${widget.numeroCliente}'),
-                                    backgroundColor: Colors.teal,
-                                  ),
-                                );
-                              }
-                            },
-                      icon: const Icon(Icons.check_circle),
-                      label: Text(
-                          'Cobrar y pasar a Cliente #${widget.numeroCliente + 1}'),
                     ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: recibido == 0
+                              ? Colors.white
+                              : (devuelta >= 0
+                                  ? Colors.green.shade50
+                                  : Colors.red.shade50),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: recibido == 0
+                                ? Colors.grey.shade400
+                                : (devuelta >= 0 ? Colors.green : Colors.red),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              recibido == 0
+                                  ? 'Devuelta'
+                                  : (devuelta >= 0 ? 'Devuelta' : 'Falta'),
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            Text(
+                              recibido == 0
+                                  ? '\$ 0'
+                                  : formatearCOP(devuelta.abs()),
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: recibido == 0
+                                    ? Colors.black87
+                                    : (devuelta >= 0
+                                        ? Colors.green.shade800
+                                        : Colors.red.shade800),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: widget.carrito.isEmpty
+                        ? null
+                        : () async {
+                            await widget.onCerrarVenta(total, recibido);
+                            _pagoRecibidoCtrl.clear();
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                      'Venta registrada. Listo para el siguiente cliente'),
+                                  backgroundColor: Colors.teal,
+                                ),
+                              );
+                            }
+                          },
+                    icon: const Icon(Icons.check_circle),
+                    label: const Text('Cobrar venta'),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      );
-    }
+          ),
+        ],
+      ),
+    );
   }
-// --- PEGAR PARTE 3 DESDE AQUI ---
+}
+
 class HistorialTab extends StatelessWidget {
   final List<RegistroHistorial> historial;
   final VoidCallback onLimpiarHistorial;
@@ -1430,7 +1792,7 @@ class HistorialTab extends StatelessWidget {
       body: historial.isEmpty
           ? const Center(
               child: Text(
-                'Aún no hay movimientos registrados.\nAquí aparecerán tus ventas, nuevos productos y cambios de precio.',
+                'Aún no hay movimientos registrados.\nAquí aparecerán tus ventas, cierres de caja y cambios de precio.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.grey),
               ),
@@ -1451,7 +1813,7 @@ class HistorialTab extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    '${item.detalle}\n${formatearFecha(item.timestamp)} • ${item.autor}',
+                    '${item.detalle}\n${formatearFecha(item.timestamp)} •${item.autor}',
                   ),
                   isThreeLine: true,
                 );
@@ -1817,4 +2179,3 @@ class _EscanerScreenState extends State<EscanerScreen> {
     );
   }
 }
-      
