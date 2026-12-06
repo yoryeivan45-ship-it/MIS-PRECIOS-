@@ -27,10 +27,6 @@ class MisPreciosApp extends StatelessWidget {
   }
 }
 
-// ============================================================================
-// MODELOS DE DATOS
-// ============================================================================
-
 class Producto {
   final String id;
   final String codigo;
@@ -78,7 +74,7 @@ class ItemVenta {
 
 class RegistroHistorial {
   final String id;
-  final String tipo; // 'creado', 'precio', 'eliminado', 'venta'
+  final String tipo;
   final String titulo;
   final String detalle;
   final String autor;
@@ -115,10 +111,6 @@ class RegistroHistorial {
       );
 }
 
-// ============================================================================
-// FORMATEADOR DE PESOS COLOMBIANOS ($ 12.500)
-// ============================================================================
-
 String formatearCOP(int valor) {
   final negativo = valor < 0;
   final str = valor.abs().toString();
@@ -142,10 +134,6 @@ String formatearFecha(int ms) {
   return '$d/$m/$y $h:$min';
 }
 
-// ============================================================================
-// PANTALLA PRINCIPAL CON 4 PESTAÑAS Y SINCRONIZACIÓN OFFLINE-FIRST
-// ============================================================================
-
 class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
 
@@ -156,13 +144,11 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _tabActual = 0;
 
-  // Datos principales
   List<Producto> _productos = [];
   List<RegistroHistorial> _historial = [];
   final List<ItemVenta> _carrito = [];
   int _numeroCliente = 1;
 
-  // Configuración de nube y roles
   bool _modoCompartido = false;
   bool _esDueno = true;
   bool _invitadoPuedeEditar = false;
@@ -170,7 +156,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   String _firebaseUrl = 'https://mis-precios-cf39b-default-rtdb.firebaseio.com';
   String _nombreDispositivo = 'Dueño';
 
-  // Estado de red
   bool _sincronizando = false;
   String _estadoNube = 'Modo Individual (Solo este teléfono)';
   bool _hayCambiosPendientes = false;
@@ -292,12 +277,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         };
 
         if (data != null && data is Map) {
-          // Leer permiso de invitado si soy invitado
           if (!_esDueno && data['permisoInvitado'] != null) {
             _invitadoPuedeEditar = data['permisoInvitado'] == true;
           }
 
-          // Mezclar productos por timestamp más reciente
           if (data['productos'] != null && data['productos'] is Map) {
             final prodMap = data['productos'] as Map;
             prodMap.forEach((key, val) {
@@ -312,7 +295,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             });
           }
 
-          // Mezclar historial
           if (data['historial'] != null && data['historial'] is Map) {
             final histMap = data['historial'] as Map;
             histMap.forEach((key, val) {
@@ -330,7 +312,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         _historial = mapaHistorial.values.toList()
           ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
-        // Subir estado combinado a Firebase
         final payload = <String, dynamic>{
           'productos': {for (var p in _productos) p.id: p.toJson()},
           'historial': {
@@ -618,4 +599,1222 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             ),
             label: 'Cajero',
           ),
-          const NavigationDestinat
+          const NavigationDestination(
+            icon: Icon(Icons.history_outlined),
+            selectedIcon: Icon(Icons.history),
+            label: 'Historial',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.cloud_sync_outlined),
+            selectedIcon: Icon(Icons.cloud_sync),
+            label: 'Nube / Copia',
+          ),
+        ],
+      ),
+    );
+  }
+}
+// --- CONTINUAR AQUI CON PARTE 2 ---
+class CatalogoTab extends StatefulWidget {
+  final List<Producto> productos;
+  final bool puedeEditar;
+  final String estadoNube;
+  final bool sincronizando;
+  final VoidCallback onSincronizar;
+  final Future<void> Function(Producto nuevo, {Producto? anterior})
+      onGuardarProducto;
+  final Future<void> Function(Producto prod) onEliminarProducto;
+  final void Function(Producto prod) onAgregarAlCarrito;
+
+  const CatalogoTab({
+    super.key,
+    required this.productos,
+    required this.puedeEditar,
+    required this.estadoNube,
+    required this.sincronizando,
+    required this.onSincronizar,
+    required this.onGuardarProducto,
+    required this.onEliminarProducto,
+    required this.onAgregarAlCarrito,
+  });
+
+  @override
+  State<CatalogoTab> createState() => _CatalogoTabState();
+}
+
+class _CatalogoTabState extends State<CatalogoTab> {
+  String _busqueda = '';
+
+  Future<void> _abrirEscaner() async {
+    final codigo = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const EscanerScreen()),
+    );
+    if (codigo == null || codigo.isEmpty || !mounted) return;
+
+    final existente = widget.productos
+        .where((p) => p.codigo.toLowerCase() == codigo.toLowerCase())
+        .toList();
+
+    if (existente.isNotEmpty) {
+      _mostrarDialogoProducto(producto: existente.first);
+    } else if (widget.puedeEditar) {
+      _mostrarDialogoProducto(codigoInicial: codigo);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Código $codigo no encontrado (Modo Invitado de solo lectura)'),
+        ),
+      );
+    }
+  }
+
+  void _mostrarDialogoProducto({Producto? producto, String codigoInicial = ''}) {
+    final nombreCtrl = TextEditingController(text: producto?.nombre ?? '');
+    final precioCtrl = TextEditingController(
+        text: producto != null ? producto.precio.toString() : '');
+    final codigoCtrl =
+        TextEditingController(text: producto?.codigo ?? codigoInicial);
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(producto == null ? 'Nuevo Producto' : 'Editar Producto'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nombreCtrl,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre del producto *',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: precioCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Precio en pesos (COP) *',
+                  prefixText: '\$ ',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: codigoCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Código de barras (opcional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final nombre = nombreCtrl.text.trim();
+              final precio = int.tryParse(precioCtrl.text.trim()) ?? 0;
+              if (nombre.isEmpty || precio <= 0) return;
+
+              final nuevo = Producto(
+                id: producto?.id ??
+                    '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}',
+                codigo: codigoCtrl.text.trim(),
+                nombre: nombre,
+                precio: precio,
+                updatedAt: DateTime.now().millisecondsSinceEpoch,
+              );
+              widget.onGuardarProducto(nuevo, anterior: producto);
+              Navigator.pop(ctx);
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtrados = widget.productos.where((p) {
+      final q = _busqueda.toLowerCase();
+      return p.nombre.toLowerCase().contains(q) ||
+          p.codigo.toLowerCase().contains(q);
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Mis Precios'),
+        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+        actions: [
+          IconButton(
+            tooltip: 'Escanear código',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: _abrirEscaner,
+          ),
+          IconButton(
+            tooltip: 'Sincronizar',
+            icon: widget.sincronizando
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.sync),
+            onPressed: widget.onSincronizar,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            color: Colors.teal.shade50,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              children: [
+                Icon(
+                  widget.puedeEditar ? Icons.verified_user : Icons.visibility,
+                  size: 16,
+                  color: Colors.teal.shade800,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${widget.estadoNube} • ${widget.productos.length} productos',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.teal.shade900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: TextField(
+              onChanged: (v) => setState(() => _busqueda = v),
+              decoration: InputDecoration(
+                hintText: 'Buscar por nombre o código...',
+                prefixIcon: const Icon(Icons.search),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: filtrados.isEmpty
+                ? Center(
+                    child: Text(
+                      widget.productos.isEmpty
+                          ? 'Aún no tienes productos.\nToca "+ Nuevo" para agregar el primero.'
+                          : 'No se encontraron productos con "$_busqueda"',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.grey),
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: filtrados.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (ctx, i) {
+                      final prod = filtrados[i];
+                      return ListTile(
+                        title: Text(
+                          prod.nombre,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: prod.codigo.isNotEmpty
+                            ? Text('Cód: ${prod.codigo}')
+                            : null,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              formatearCOP(prod.precio),
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.teal,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              tooltip: 'Agregar a Caja',
+                              icon: const Icon(Icons.add_shopping_cart,
+                                  color: Colors.teal),
+                              onPressed: () => widget.onAgregarAlCarrito(prod),
+                            ),
+                            if (widget.puedeEditar)
+                              PopupMenuButton<String>(
+                                onSelected: (op) {
+                                  if (op == 'editar') {
+                                    _mostrarDialogoProducto(producto: prod);
+                                  } else if (op == 'eliminar') {
+                                    widget.onEliminarProducto(prod);
+                                  }
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'editar',
+                                    child: Text('Editar precio/nombre'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'eliminar',
+                                    child: Text('Eliminar',
+                                        style: TextStyle(color: Colors.red)),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+      floatingActionButton: widget.puedeEditar
+          ? FloatingActionButton.extended(
+              onPressed: () => _mostrarDialogoProducto(),
+              icon: const Icon(Icons.add),
+              label: const Text('Nuevo'),
+            )
+          : null,
+    );
+  }
+}
+
+class CajeroTab extends StatefulWidget {
+  final List<Producto> productos;
+  final List<ItemVenta> carrito;
+  final int numeroCliente;
+  final void Function(Producto prod, {int cantidad}) onAgregarProducto;
+  final void Function(int index, int delta) onCambiarCantidad;
+  final VoidCallback onVaciarCarrito;
+  final Future<void> Function(int totalVenta, int recibido) onCerrarVenta;
+
+  const CajeroTab({
+    super.key,
+    required this.productos,
+    required this.carrito,
+    required this.numeroCliente,
+    required this.onAgregarProducto,
+    required this.onCambiarCantidad,
+    required this.onVaciarCarrito,
+    required this.onCerrarVenta,
+  });
+
+  @override
+  State<CajeroTab> createState() => _CajeroTabState();
+}
+
+class _CajeroTabState extends State<CajeroTab> {
+  final TextEditingController _busquedaRapidaCtrl = TextEditingController();
+  final TextEditingController _pagoRecibidoCtrl = TextEditingController();
+  String _filtroRapido = '';
+
+  int get _totalCuenta =>
+      widget.carrito.fold(0, (suma, item) => suma + item.subtotal);
+
+  Future<void> _escanearParaCaja() async {
+    final codigo = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const EscanerScreen()),
+    );
+    if (codigo == null || codigo.isEmpty || !mounted) return;
+
+    final encontrados = widget.productos
+        .where((p) => p.codigo.toLowerCase() == codigo.toLowerCase())
+        .toList();
+
+    if (encontrados.isNotEmpty) {
+      widget.onAgregarProducto(encontrados.first);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Código $codigo no está en el catálogo')),
+      );
+    }
+  }
+
+  void _agregarProductoManualRapido() {
+    final nombreCtrl = TextEditingController();
+    final precioCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cobro rápido (sin guardar en catálogo)'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nombreCtrl,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Descripción (ej. Pan, Bolsa)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: precioCtrl,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Valor en pesos',
+                prefixText: '\$ ',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final nombre = nombreCtrl.text.trim().isEmpty
+                  ? 'Varios'
+                  : nombreCtrl.text.trim();
+              final precio = int.tryParse(precioCtrl.text.trim()) ?? 0;
+              if (precio <= 0) return;
+
+              widget.onAgregarProducto(
+                Producto(
+                  id: 'temp_${DateTime.now().millisecondsSinceEpoch}',
+                  codigo: '',
+                  nombre: nombre,
+                  precio: precio,
+                  updatedAt: DateTime.now().millisecondsSinceEpoch,
+                ),
+              );
+              Navigator.pop(ctx);
+            },
+            child: const Text('Agregar a cuenta'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = _totalCuenta;
+    final recibido = int.tryParse(_pagoRecibidoCtrl.text.trim()) ?? 0;
+    final devuelta = recibido - total;
+
+    final sugerencias = _filtroRapido.isEmpty
+        ? <Producto>[]
+        : widget.productos
+            .where((p) =>
+                p.nombre.toLowerCase().contains(_filtroRapido.toLowerCase()) ||
+                p.codigo.toLowerCase().contains(_filtroRapido.toLowerCase()))
+            .take(5)
+            .toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Cliente #${widget.numeroCliente}'),
+        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+        actions: [
+          IconButton(
+            tooltip: 'Cobro rápido manual',
+            icon: const Icon(Icons.flash_on),
+            onPressed: _agregarProductoManualRapido,
+          ),
+          IconButton(
+            tooltip: 'Escanear producto',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: _escanearParaCaja,
+          ),
+          if (widget.carrito.isNotEmpty)
+            IconButton(
+              tooltip: 'Limpiar cuenta',
+              icon: const Icon(Icons.delete_sweep, color: Colors.red),
+              onPressed: () {
+                widget.onVaciarCarrito();
+                _pagoRecibidoCtrl.clear();
+                setState(() {});
+              },
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+            child: TextField(
+              controller: _busquedaRapidaCtrl,
+              onChanged: (v) => setState(() => _filtroRapido = v),
+              decoration: InputDecoration(
+                hintText: 'Escribir producto para agregar...',
+                prefixIcon: const Icon(Icons.add_circle_outline),
+                suffixIcon: _filtroRapido.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () {
+                          _busquedaRapidaCtrl.clear();
+                          setState(() => _filtroRapido = '');
+                        },
+                      )
+                    : null,
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ),
+          if (sugerencias.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: Colors.teal.shade50,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.teal.shade200),
+              ),
+              child: Column(
+                children: sugerencias
+                    .map(
+                      (p) => ListTile(
+                        dense: true,
+                        title: Text(p.nombre,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w600)),
+                        trailing: Text(formatearCOP(p.precio),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.teal)),
+                        onTap: () {
+                          widget.onAgregarProducto(p);
+                          _busquedaRapidaCtrl.clear();
+                          setState(() => _filtroRapido = '');
+                        },
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+          Container(
+            color: Colors.grey.shade200,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: const Row(
+              children: [
+                Expanded(
+                  flex: 4,
+                  child: Text('Producto',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text('Precio',
+                      textAlign: TextAlign.right,
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text('Cant.',
+                      textAlign: TextAlign.center,
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text('Subtotal',
+                      textAlign: TextAlign.right,
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: widget.carrito.isEmpty
+                ? const Center(
+                    child: Text(
+                      'Cuenta vacía.\nBusca un producto arriba o escanéalo para cobrar.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: widget.carrito.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (ctx, i) {
+                      final item = widget.carrito[i];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                                flex: 4,
+                                child: Text(
+                                  item.producto.nombre,
+                                  style: const TextStyle(
+                                      fontSize: 13, fontWeight: FontWeight.w500),
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Text(
+                                  formatearCOP(item.producto.precio),
+                                  textAlign: TextAlign.right,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                              Expanded(
+                                flex: 3,
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    InkWell(
+                                      onTap: () =>
+                                          widget.onCambiarCantidad(i, -1),
+                                      child: const Padding(
+                                        padding: EdgeInsets.all(4),
+                                        child: Icon(Icons.remove_circle_outline,
+                                            size: 20, color: Colors.red),
+                                      ),
+                                    ),
+                                    Text(
+                                      '${item.cantidad}',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14),
+                                    ),
+                                    InkWell(
+                                      onTap: () => widget.onCambiarCantidad(i, 1),
+                                      child: const Padding(
+                                        padding: EdgeInsets.all(4),
+                                        child: Icon(Icons.add_circle_outline,
+                                            size: 20, color: Colors.teal),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Expanded(
+                                flex: 3,
+                                child: Text(
+                                  formatearCOP(item.subtotal),
+                                  textAlign: TextAlign.right,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold, fontSize: 13),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade100,
+                border: Border(top: BorderSide(color: Colors.grey.shade300)),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'TOTAL A PAGAR:',
+                        style:
+                            TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        formatearCOP(total),
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.teal,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _pagoRecibidoCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly
+                          ],
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Cliente paga con',
+                            prefixText: '\$ ',
+                            isDense: true,
+                            filled: true,
+                            fillColor: Colors.white,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: recibido == 0
+                                ? Colors.white
+                                : (devuelta >= 0
+                                    ? Colors.green.shade50
+                                    : Colors.red.shade50),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: recibido == 0
+                                  ? Colors.grey.shade400
+                                  : (devuelta >= 0 ? Colors.green : Colors.red),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                recibido == 0
+                                    ? 'Devuelta'
+                                    : (devuelta >= 0 ? 'Devuelta' : 'Falta'),
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              Text(
+                                recibido == 0
+                                    ? '\$ 0'
+                                    : formatearCOP(devuelta.abs()),
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: recibido == 0
+                                      ? Colors.black87
+                                      : (devuelta >= 0
+                                          ? Colors.green.shade800
+                                          : Colors.red.shade800),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: widget.carrito.isEmpty
+                          ? null
+                          : () async {
+                              await widget.onCerrarVenta(total, recibido);
+                              _pagoRecibidoCtrl.clear();
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                        'Venta registrada. Listo para Cliente #${widget.numeroCliente}'),
+                                    backgroundColor: Colors.teal,
+                                  ),
+                                );
+                              }
+                            },
+                      icon: const Icon(Icons.check_circle),
+                      label: Text(
+                          'Cobrar y pasar a Cliente #${widget.numeroCliente + 1}'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+// --- PEGAR PARTE 3 DESDE AQUI ---
+class HistorialTab extends StatelessWidget {
+  final List<RegistroHistorial> historial;
+  final VoidCallback onLimpiarHistorial;
+
+  const HistorialTab({
+    super.key,
+    required this.historial,
+    required this.onLimpiarHistorial,
+  });
+
+  IconData _iconoPorTipo(String tipo) {
+    switch (tipo) {
+      case 'venta':
+        return Icons.point_of_sale;
+      case 'precio':
+        return Icons.edit_note;
+      case 'eliminado':
+        return Icons.delete_outline;
+      default:
+        return Icons.add_box_outlined;
+    }
+  }
+
+  Color _colorPorTipo(String tipo) {
+    switch (tipo) {
+      case 'venta':
+        return Colors.green;
+      case 'precio':
+        return Colors.orange;
+      case 'eliminado':
+        return Colors.red;
+      default:
+        return Colors.teal;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Historial'),
+        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+        actions: [
+          if (historial.isNotEmpty)
+            IconButton(
+              tooltip: 'Borrar historial',
+              icon: const Icon(Icons.delete_forever),
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('¿Borrar historial?'),
+                    content: const Text(
+                        'Se eliminará la lista de movimientos registrados.'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Cancelar'),
+                      ),
+                      FilledButton(
+                        onPressed: () {
+                          onLimpiarHistorial();
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Borrar'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+      body: historial.isEmpty
+          ? const Center(
+              child: Text(
+                'Aún no hay movimientos registrados.\nAquí aparecerán tus ventas, nuevos productos y cambios de precio.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey),
+              ),
+            )
+          : ListView.separated(
+              itemCount: historial.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (ctx, i) {
+                final item = historial[i];
+                final color = _colorPorTipo(item.tipo);
+                return ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: color.withOpacity(0.15),
+                    child: Icon(_iconoPorTipo(item.tipo), color: color),
+                  ),
+                  title: Text(
+                    item.titulo,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    '${item.detalle}\n${formatearFecha(item.timestamp)} • ${item.autor}',
+                  ),
+                  isThreeLine: true,
+                );
+              },
+            ),
+    );
+  }
+}
+
+class NubeCopiaTab extends StatefulWidget {
+  final bool modoCompartido;
+  final bool esDueno;
+  final bool invitadoPuedeEditar;
+  final String codigoTienda;
+  final String firebaseUrl;
+  final String nombreDispositivo;
+  final String estadoNube;
+  final bool sincronizando;
+  final List<Producto> productos;
+  final Future<void> Function({
+    required bool compartido,
+    required bool dueno,
+    required bool invitadoEdita,
+    required String codigo,
+    required String url,
+    required String nombre,
+  }) onActualizarConfig;
+  final VoidCallback onSincronizarAhora;
+  final Future<void> Function(List<Producto> importados) onImportarBackup;
+
+  const NubeCopiaTab({
+    super.key,
+    required this.modoCompartido,
+    required this.esDueno,
+    required this.invitadoPuedeEditar,
+    required this.codigoTienda,
+    required this.firebaseUrl,
+    required this.nombreDispositivo,
+    required this.estadoNube,
+    required this.sincronizando,
+    required this.productos,
+    required this.onActualizarConfig,
+    required this.onSincronizarAhora,
+    required this.onImportarBackup,
+  });
+
+  @override
+  State<NubeCopiaTab> createState() => _NubeCopiaTabState();
+}
+
+class _NubeCopiaTabState extends State<NubeCopiaTab> {
+  late bool _compartido;
+  late bool _esDueno;
+  late bool _invitadoEdita;
+  late TextEditingController _codigoCtrl;
+  late TextEditingController _urlCtrl;
+  late TextEditingController _nombreCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _compartido = widget.modoCompartido;
+    _esDueno = widget.esDueno;
+    _invitadoEdita = widget.invitadoPuedeEditar;
+    _codigoCtrl = TextEditingController(text: widget.codigoTienda);
+    _urlCtrl = TextEditingController(text: widget.firebaseUrl);
+    _nombreCtrl = TextEditingController(text: widget.nombreDispositivo);
+  }
+
+  void _generarCodigoTienda() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final rnd = Random();
+    final sufijo =
+        List.generate(4, (_) => chars[rnd.nextInt(chars.length)]).join();
+    setState(() {
+      _codigoCtrl.text = 'TIENDA-$sufijo';
+    });
+  }
+
+  void _exportarBackupTexto() {
+    final jsonStr = jsonEncode(widget.productos.map((e) => e.toJson()).toList());
+    Clipboard.setData(ClipboardData(text: jsonStr));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+            'Copia de seguridad copiada al portapapeles. Pégalo en tus notas o WhatsApp para guardarlo.'),
+        backgroundColor: Colors.teal,
+      ),
+    );
+  }
+
+  void _mostrarImportarBackup() {
+    final ctrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restaurar copia de seguridad'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 5,
+          decoration: const InputDecoration(
+            hintText: 'Pega aquí el texto de tu copia de seguridad...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              try {
+                final List decoded = jsonDecode(ctrl.text.trim());
+                final lista =
+                    decoded.map((e) => Producto.fromJson(e)).toList();
+                await widget.onImportarBackup(lista);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content:
+                          Text('Se restauraron ${lista.length} productos'),
+                      backgroundColor: Colors.teal,
+                    ),
+                  );
+                }
+              } catch (_) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('El texto pegado no es una copia válida'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Restaurar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Nube y Copia de Seguridad'),
+        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Modo de trabajo',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(
+                        value: false,
+                        icon: Icon(Icons.phone_android),
+                        label: Text('Individual'),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        icon: Icon(Icons.cloud_sync),
+                        label: Text('Compartido'),
+                      ),
+                    ],
+                    selected: {_compartido},
+                    onSelectionChanged: (sel) =>
+                        setState(() => _compartido = sel.first),
+                  ),
+                  if (_compartido) ...[
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Tu perfil en esta tienda:',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(
+                          value: true,
+                          icon: Icon(Icons.admin_panel_settings),
+                          label: Text('Soy el Dueño'),
+                        ),
+                        ButtonSegment(
+                          value: false,
+                          icon: Icon(Icons.person_outline),
+                          label: Text('Soy Invitado'),
+                        ),
+                      ],
+                      selected: {_esDueno},
+                      onSelectionChanged: (sel) =>
+                          setState(() => _esDueno = sel.first),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _nombreCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Tu nombre (para el historial)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _codigoCtrl,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: const InputDecoration(
+                              labelText: 'Código de tienda (ej. TIENDA-4829)',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        if (_esDueno) ...[
+                          const SizedBox(width: 8),
+                          FilledButton.tonal(
+                            onPressed: _generarCodigoTienda,
+                            child: const Text('Generar'),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (_esDueno) ...[
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                            'Permitir que los invitados agreguen o cambien precios'),
+                        subtitle: Text(_invitadoEdita
+                            ? 'Activado: ambos pueden editar productos'
+                            : 'Desactivado: el invitado solo puede consultar y cobrar'),
+                        value: _invitadoEdita,
+                        onChanged: (v) => setState(() => _invitadoEdita = v),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _urlCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Enlace Firebase Realtime Database',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => widget.onActualizarConfig(
+                        compartido: _compartido,
+                        dueno: _esDueno,
+                        invitadoEdita: _invitadoEdita,
+                        codigo: _codigoCtrl.text,
+                        url: _urlCtrl.text,
+                        nombre: _nombreCtrl.text,
+                      ),
+                      icon: const Icon(Icons.save),
+                      label: const Text('Guardar configuración'),
+                    ),
+                  ),
+                  if (_compartido) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: widget.sincronizando
+                            ? null
+                            : widget.onSincronizarAhora,
+                        icon: const Icon(Icons.sync),
+                        label: Text(widget.estadoNube),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Copia de seguridad local',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Exporta todos tus productos en texto para guardarlos en WhatsApp o Notas y restaurarlos en cualquier teléfono.',
+                    style: TextStyle(fontSize: 13, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _exportarBackupTexto,
+                          icon: const Icon(Icons.copy),
+                          label: const Text('Exportar copia'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _mostrarImportarBackup,
+                          icon: const Icon(Icons.restore),
+                          label: const Text('Restaurar'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class EscanerScreen extends StatefulWidget {
+  const EscanerScreen({super.key});
+
+  @override
+  State<EscanerScreen> createState() => _EscanerScreenState();
+}
+
+class _EscanerScreenState extends State<EscanerScreen> {
+  bool _detectado = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Escanear código de barras')),
+      body: MobileScanner(
+        onDetect: (capture) {
+          if (_detectado) return;
+          final barcodes = capture.barcodes;
+          if (barcodes.isNotEmpty && barcodes.first.rawValue != null) {
+            _detectado = true;
+            Navigator.pop(context, barcodes.first.rawValue!);
+          }
+        },
+      ),
+    );
+  }
+}
+      
