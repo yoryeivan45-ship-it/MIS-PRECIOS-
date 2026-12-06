@@ -921,6 +921,318 @@ class _CatalogoTabState extends State<CatalogoTab> {
                     itemCount: filtrados.length,
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (ctx, i) {
+class CatalogoTab extends StatefulWidget {
+  final List<Producto> productos;
+  final bool puedeEditar;
+  final String estadoNube;
+  final bool sincronizando;
+  final VoidCallback onSincronizar;
+  final Future<void> Function(Producto nuevo, {Producto? anterior})
+      onGuardarProducto;
+  final Future<void> Function(Producto prod) onEliminarProducto;
+  final void Function(Producto prod) onAgregarAlCarrito;
+
+  const CatalogoTab({
+    super.key,
+    required this.productos,
+    required this.puedeEditar,
+    required this.estadoNube,
+    required this.sincronizando,
+    required this.onSincronizar,
+    required this.onGuardarProducto,
+    required this.onEliminarProducto,
+    required this.onAgregarAlCarrito,
+  });
+
+  @override
+  State<CatalogoTab> createState() => _CatalogoTabState();
+}
+
+class _CatalogoTabState extends State<CatalogoTab> {
+  String _busqueda = '';
+
+  Future<void> _consultarPrecioPorEscaner() async {
+    final codigo = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const EscanerScreen()),
+    );
+    if (codigo == null || codigo.isEmpty || !mounted) return;
+
+    final existente = widget.productos
+        .where((p) => p.codigo.toLowerCase() == codigo.toLowerCase())
+        .toList();
+
+    if (existente.isNotEmpty) {
+      final prod = existente.first;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.price_check, color: Colors.teal),
+              SizedBox(width: 8),
+              Text('Consulta de precio'),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                prod.nombre,
+                style:
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              if (prod.codigo.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text('Código: ${prod.codigo}',
+                    style: const TextStyle(color: Colors.grey)),
+              ],
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.teal.shade50,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  formatearCOP(prod.precio),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.teal,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cerrar'),
+            ),
+            if (widget.puedeEditar)
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _mostrarDialogoProducto(producto: prod);
+                },
+                child: const Text('Editar'),
+              ),
+            FilledButton.icon(
+              onPressed: () {
+                widget.onAgregarAlCarrito(prod);
+                Navigator.pop(ctx);
+              },
+              icon: const Icon(Icons.add_shopping_cart),
+              label: const Text('Agregar a Clientes'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Producto no registrado'),
+          content: Text('El código $codigo aún no está en tu catálogo.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cerrar'),
+            ),
+            if (widget.puedeEditar)
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _mostrarDialogoProducto(codigoInicial: codigo);
+                },
+                icon: const Icon(Icons.add),
+                label: const Text('Crear ahora'),
+              ),
+          ],
+        ),
+      );
+    }
+  }
+
+  void _mostrarDialogoProducto({Producto? producto, String codigoInicial = ''}) {
+    final nombreCtrl = TextEditingController(text: producto?.nombre ?? '');
+    final precioCtrl = TextEditingController(
+        text: producto != null ? producto.precio.toString() : '');
+    final codigoCtrl =
+        TextEditingController(text: producto?.codigo ?? codigoInicial);
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(producto == null ? 'Nuevo Producto' : 'Editar Producto'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nombreCtrl,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre del producto *',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: precioCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Precio en pesos (COP) *',
+                  prefixText: '\$ ',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: codigoCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Código de barras (opcional)',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    tooltip: 'Escanear código',
+                    icon: const Icon(Icons.qr_code_scanner, color: Colors.teal),
+                    onPressed: () async {
+                      final escaneado = await Navigator.push<String>(
+                        ctx,
+                        MaterialPageRoute(
+                            builder: (_) => const EscanerScreen()),
+                      );
+                      if (escaneado != null && escaneado.isNotEmpty) {
+                        codigoCtrl.text = escaneado;
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final nombre = nombreCtrl.text.trim();
+              final precio = int.tryParse(precioCtrl.text.trim()) ?? 0;
+              if (nombre.isEmpty || precio <= 0) return;
+
+              final nuevo = Producto(
+                id: producto?.id ??
+                    '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}',
+                codigo: codigoCtrl.text.trim(),
+                nombre: nombre,
+                precio: precio,
+                updatedAt: DateTime.now().millisecondsSinceEpoch,
+              );
+              widget.onGuardarProducto(nuevo, anterior: producto);
+              Navigator.pop(ctx);
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtrados = widget.productos.where((p) {
+      final q = _busqueda.toLowerCase();
+      return p.nombre.toLowerCase().contains(q) ||
+          p.codigo.toLowerCase().contains(q);
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Mis Precios'),
+        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+        actions: [
+          FilledButton.tonalIcon(
+            onPressed: _consultarPrecioPorEscaner,
+            icon: const Icon(Icons.qr_code_scanner, size: 18),
+            label: const Text('Consultar'),
+          ),
+          IconButton(
+            tooltip: 'Sincronizar',
+            icon: widget.sincronizando
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.sync),
+            onPressed: widget.onSincronizar,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            color: Colors.teal.shade50,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              children: [
+                Icon(
+                  widget.puedeEditar ? Icons.verified_user : Icons.visibility,
+                  size: 16,
+                  color: Colors.teal.shade800,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${widget.estadoNube} • ${widget.productos.length} productos',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.teal.shade900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: TextField(
+              onChanged: (v) => setState(() => _busqueda = v),
+              decoration: InputDecoration(
+                hintText: 'Buscar por nombre o código...',
+                prefixIcon: const Icon(Icons.search),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: filtrados.isEmpty
+                ? Center(
+                    child: Text(
+                      widget.productos.isEmpty
+                          ? 'Aún no tienes productos.\nToca "+ Nuevo" para agregar el primero.'
+                          : 'No se encontraron productos con "$_busqueda"',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.grey),
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: filtrados.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (ctx, i) {
                       final prod = filtrados[i];
                       return ListTile(
                         title: Text(
