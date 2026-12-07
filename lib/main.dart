@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:file_picker/file_picker.dart';
 import 'dart:math';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -173,7 +173,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     super.initState();
     _cargarTodoLocal();
   }
-
   Future<void> _cargarTodoLocal() async {
     final prefs = await SharedPreferences.getInstance();
 
@@ -388,7 +387,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       }
     }
   }
-// --- PEGAR PARTE 2 AQUI ---
   bool get _puedeEditarCatalogo {
     if (!_modoCompartido) return true;
     if (_esDueno) return true;
@@ -557,7 +555,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     setState(() {});
     _sincronizarConNube();
   }
-
   @override
   Widget build(BuildContext context) {
     final pantallas = [
@@ -654,10 +651,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               _productos.add(p);
             }
           }
+          _productos.sort((a, b) =>
+              a.nombre.toLowerCase().compareTo(b.nombre.toLowerCase()));
           _agregarRegistroHistorial(
             tipo: 'creado',
-            titulo: 'Copia restaurada (${importados.length} productos)',
-            detalle: 'Importación desde archivo de respaldo',
+            titulo: 'Archivo importado (${importados.length} productos)',
+            detalle: 'Cargado desde archivo de tienda',
           );
           await _guardarLocal(marcarPendiente: true);
           setState(() {});
@@ -705,7 +704,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 }
-
 class CatalogoTab extends StatefulWidget {
   final List<Producto> productos;
   final bool puedeEditar;
@@ -842,7 +840,6 @@ class _CatalogoTabState extends State<CatalogoTab> {
       );
     }
   }
-// --- PEGAR PARTE 3 AQUI ---
   void _mostrarDialogoProducto({Producto? producto, String codigoInicial = ''}) {
     final nombreCtrl = TextEditingController(text: producto?.nombre ?? '');
     final precioCtrl = TextEditingController(
@@ -1084,7 +1081,6 @@ class _CatalogoTabState extends State<CatalogoTab> {
     );
   }
 }
-
 class CajeroTab extends StatefulWidget {
   final List<Producto> productos;
   final List<ItemVenta> carrito;
@@ -1315,7 +1311,6 @@ class _CajeroTabState extends State<CajeroTab> {
       ),
     );
   }
-// --- PEGAR PARTE 4 AQUI ---
   Future<void> _escanearParaCaja() async {
     final codigo = await Navigator.push<String>(
       context,
@@ -1812,7 +1807,6 @@ class _CajeroTabState extends State<CajeroTab> {
     );
   }
 }
-
 class HistorialTab extends StatelessWidget {
   final List<RegistroHistorial> historial;
   final VoidCallback onLimpiarHistorial;
@@ -1919,7 +1913,6 @@ class HistorialTab extends StatelessWidget {
     );
   }
 }
-
 class NubeCopiaTab extends StatefulWidget {
   final bool modoCompartido;
   final bool esDueno;
@@ -1999,22 +1992,22 @@ class _NubeCopiaTabState extends State<NubeCopiaTab> {
         'archivos_tiendas_v1', jsonEncode(_archivosGuardados));
   }
 
-  void _mostrarGuardarArchivoTienda() {
-    final nombreArchivoCtrl = TextEditingController(
+  Future<void> _exportarArchivoFisico() async {
+    final nombreCtrl = TextEditingController(
       text: _codigoCtrl.text.trim().isNotEmpty
-          ? _codigoCtrl.text.trim()
-          : 'Mi Tienda',
+          ? 'MisPrecios_${_codigoCtrl.text.trim()}'
+          : 'MisPrecios_Catalogo',
     );
-    showDialog(
+
+    final nombreElegido = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Guardar productos en archivo'),
+        title: const Text('Exportar archivo de productos'),
         content: TextField(
-          controller: nombreArchivoCtrl,
-          textCapitalization: TextCapitalization.words,
+          controller: nombreCtrl,
           decoration: const InputDecoration(
-            labelText: 'Nombre de la tienda o archivo',
-            hintText: 'Ej. Tienda Principal, Surtido Centro',
+            labelText: 'Nombre del archivo',
+            suffixText: '.json',
             border: OutlineInputBorder(),
           ),
         ),
@@ -2024,33 +2017,97 @@ class _NubeCopiaTabState extends State<NubeCopiaTab> {
             child: const Text('Cancelar'),
           ),
           FilledButton.icon(
-            onPressed: () async {
-              final nombre = nombreArchivoCtrl.text.trim();
-              if (nombre.isEmpty) return;
-              final jsonStr = jsonEncode(
-                  widget.productos.map((e) => e.toJson()).toList());
-              _archivosGuardados[nombre] = jsonStr;
-              await _persistirArchivosGuardados();
-              if (ctx.mounted) Navigator.pop(ctx);
-              if (mounted) {
-                setState(() {});
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                        'Guardado "$nombre" (${widget.productos.length} productos)'),
-                    backgroundColor: Colors.teal,
-                  ),
-                );
-              }
-            },
-            icon: const Icon(Icons.save),
-            label: const Text('Guardar archivo'),
+            onPressed: () => Navigator.pop(ctx, nombreCtrl.text.trim()),
+            icon: const Icon(Icons.save_alt),
+            label: const Text('Elegir carpeta y guardar'),
           ),
         ],
       ),
     );
+
+    if (nombreElegido == null || nombreElegido.isEmpty) return;
+
+    try {
+      final jsonStr =
+          jsonEncode(widget.productos.map((e) => e.toJson()).toList());
+      final bytes = Uint8List.fromList(utf8.encode(jsonStr));
+      final nombreLimpio = nombreElegido.endsWith('.json')
+          ? nombreElegido
+          : '$nombreElegido.json';
+
+      final rutaGuardada = await FilePicker.platform.saveFile(
+        dialogTitle: 'Guardar copia de productos',
+        fileName: nombreLimpio,
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+        bytes: bytes,
+      );
+
+      if (rutaGuardada != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Archivo guardado: $nombreLimpio'),
+            backgroundColor: Colors.teal,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('No se pudo guardar el archivo: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
   }
 
+  Future<void> _importarDesdeArchivoFisico() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json', 'txt'],
+      );
+      if (result == null || result.files.isEmpty) return;
+
+      final file = result.files.first;
+      String contenido = '';
+      if (file.bytes != null) {
+        contenido = utf8.decode(file.bytes!);
+      } else if (file.path != null) {
+        contenido = await File(file.path!).readAsString();
+      }
+
+      final List decoded = jsonDecode(contenido.trim());
+      final lista = decoded.map((e) => Producto.fromJson(e)).toList();
+
+      final nombreBase = file.name.replaceAll('.json', '').replaceAll('.txt', '');
+      _archivosGuardados[nombreBase] = contenido.trim();
+      await _persistirArchivosGuardados();
+
+      await widget.onImportarBackup(lista);
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Se importaron ${lista.length} productos desde "${file.name}"'),
+            backgroundColor: Colors.teal,
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('El archivo seleccionado no es una copia válida'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
   void _generarCodigoTienda() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     final rnd = Random();
@@ -2061,99 +2118,6 @@ class _NubeCopiaTabState extends State<NubeCopiaTab> {
     });
   }
 
-  void _exportarBackupTexto() {
-    final jsonStr = jsonEncode(widget.productos.map((e) => e.toJson()).toList());
-    Clipboard.setData(ClipboardData(text: jsonStr));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-            'Copia copiada al portapapeles. Pégalo en WhatsApp o Notas para compartirlo.'),
-        backgroundColor: Colors.teal,
-      ),
-    );
-  }
-
-  void _mostrarImportarBackup() {
-    final ctrl = TextEditingController();
-    final nombreNuevoArchivoCtrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Importar productos de otra tienda'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nombreNuevoArchivoCtrl,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Guardar también como archivo (opcional)',
-                  hintText: 'Ej. Tienda Norte',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: ctrl,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  hintText: 'Pega aquí el código exportado de la otra tienda...',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              try {
-                final rawText = ctrl.text.trim();
-                final List decoded = jsonDecode(rawText);
-                final lista =
-                    decoded.map((e) => Producto.fromJson(e)).toList();
-
-                final nombreArch = nombreNuevoArchivoCtrl.text.trim();
-                if (nombreArch.isNotEmpty) {
-                  _archivosGuardados[nombreArch] = rawText;
-                  await _persistirArchivosGuardados();
-                }
-
-                await widget.onImportarBackup(lista);
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (mounted) {
-                  setState(() {});
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content:
-                          Text('Se importaron ${lista.length} productos'),
-                      backgroundColor: Colors.teal,
-                    ),
-                  );
-                }
-              } catch (_) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('El texto pegado no es un archivo válido'),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
-              }
-            },
-            child: const Text('Importar'),
-          ),
-        ],
-      ),
-    );
-  }
-// --- PEGAR BLOQUE 2 AQUI ---
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -2171,12 +2135,12 @@ class _NubeCopiaTabState extends State<NubeCopiaTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Mis archivos de productos (por tienda)',
+                    'Copia sólida en archivo (.json)',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Guarda tu catálogo actual en un archivo o importa el de otra tienda para tener varios separados.',
+                    'Guarda tus productos como un archivo real en la carpeta Descargas de tu teléfono (no se borra aunque desinstales la app) o carga el archivo de otra tienda.',
                     style: TextStyle(fontSize: 13, color: Colors.black54),
                   ),
                   const SizedBox(height: 12),
@@ -2184,34 +2148,25 @@ class _NubeCopiaTabState extends State<NubeCopiaTab> {
                     children: [
                       Expanded(
                         child: FilledButton.icon(
-                          onPressed: _mostrarGuardarArchivoTienda,
+                          onPressed: _exportarArchivoFisico,
                           icon: const Icon(Icons.save_alt, size: 18),
-                          label: const Text('Guardar actual'),
+                          label: const Text('Exportar archivo'),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: FilledButton.tonalIcon(
-                          onPressed: _mostrarImportarBackup,
-                          icon: const Icon(Icons.file_upload, size: 18),
-                          label: const Text('Importar otro'),
+                          onPressed: _importarDesdeArchivoFisico,
+                          icon: const Icon(Icons.folder_open, size: 18),
+                          label: const Text('Importar archivo'),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _exportarBackupTexto,
-                      icon: const Icon(Icons.share, size: 18),
-                      label: const Text('Copiar texto para enviar a otra tienda'),
-                    ),
-                  ),
                   if (_archivosGuardados.isNotEmpty) ...[
                     const Divider(height: 20),
                     const Text(
-                      'Archivos guardados en este teléfono:',
+                      'Historial de archivos importados:',
                       style:
                           TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                     ),
@@ -2225,11 +2180,11 @@ class _NubeCopiaTabState extends State<NubeCopiaTab> {
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         leading:
-                            const Icon(Icons.folder_special, color: Colors.teal),
+                            const Icon(Icons.description, color: Colors.teal),
                         title: Text(entry.key,
                             style:
                                 const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text('$cant productos guardados'),
+                        subtitle: Text('$cant productos'),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -2244,7 +2199,7 @@ class _NubeCopiaTabState extends State<NubeCopiaTab> {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(
-                                          'Cargado archivo "${entry.key}" ($cant productos)'),
+                                          'Cargado "${entry.key}" ($cant productos)'),
                                       backgroundColor: Colors.teal,
                                     ),
                                   );
@@ -2453,227 +2408,6 @@ class _EscanerScreenState extends State<EscanerScreen> {
       appBar: AppBar(title: const Text('Escanear código de barras')),
       body: MobileScanner(
         controller: _controller,
-        onDetect: (capture) {
-          if (_detectado) return;
-          final barcodes = capture.barcodes;
-          if (barcodes.isNotEmpty && barcodes.first.rawValue != null) {
-            _detectado = true;
-            Navigator.pop(context, barcodes.first.rawValue!);
-          }
-        },
-      ),
-    );
-  }
-}
-// --- PEGAR TRAMO B AQUI ---
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Nube y Copia de Seguridad'),
-        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Modo de trabajo',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(
-                        value: false,
-                        icon: Icon(Icons.phone_android),
-                        label: Text('Individual'),
-                      ),
-                      ButtonSegment(
-                        value: true,
-                        icon: Icon(Icons.cloud_sync),
-                        label: Text('Compartido'),
-                      ),
-                    ],
-                    selected: {_compartido},
-                    onSelectionChanged: (sel) =>
-                        setState(() => _compartido = sel.first),
-                  ),
-                  if (_compartido) ...[
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Tu perfil en esta tienda:',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 8),
-                    SegmentedButton<bool>(
-                      segments: const [
-                        ButtonSegment(
-                          value: true,
-                          icon: Icon(Icons.admin_panel_settings),
-                          label: Text('Soy el Dueño'),
-                        ),
-                        ButtonSegment(
-                          value: false,
-                          icon: Icon(Icons.person_outline),
-                          label: Text('Soy Invitado'),
-                        ),
-                      ],
-                      selected: {_esDueno},
-                      onSelectionChanged: (sel) =>
-                          setState(() => _esDueno = sel.first),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _nombreCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Tu nombre (para el historial)',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _codigoCtrl,
-                            textCapitalization: TextCapitalization.characters,
-                            decoration: const InputDecoration(
-                              labelText: 'Código de tienda (ej. TIENDA-4829)',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        if (_esDueno) ...[
-                          const SizedBox(width: 8),
-                          FilledButton.tonal(
-                            onPressed: _generarCodigoTienda,
-                            child: const Text('Generar'),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (_esDueno) ...[
-                      const SizedBox(height: 8),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                            'Permitir que los invitados agreguen o cambien precios'),
-                        subtitle: Text(_invitadoEdita
-                            ? 'Activado: ambos pueden editar productos'
-                            : 'Desactivado: el invitado solo puede consultar y cobrar'),
-                        value: _invitadoEdita,
-                        onChanged: (v) => setState(() => _invitadoEdita = v),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _urlCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Enlace Firebase Realtime Database',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: () => widget.onActualizarConfig(
-                        compartido: _compartido,
-                        dueno: _esDueno,
-                        invitadoEdita: _invitadoEdita,
-                        codigo: _codigoCtrl.text,
-                        url: _urlCtrl.text,
-                        nombre: _nombreCtrl.text,
-                      ),
-                      icon: const Icon(Icons.save),
-                      label: const Text('Guardar configuración'),
-                    ),
-                  ),
-                  if (_compartido) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: widget.sincronizando
-                            ? null
-                            : widget.onSincronizarAhora,
-                        icon: const Icon(Icons.sync),
-                        label: Text(widget.estadoNube),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Copia de seguridad local',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Exporta todos tus productos en texto para guardarlos en WhatsApp o Notas y restaurarlos en cualquier teléfono.',
-                    style: TextStyle(fontSize: 13, color: Colors.black54),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _exportarBackupTexto,
-                          icon: const Icon(Icons.copy),
-                          label: const Text('Exportar copia'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _mostrarImportarBackup,
-                          icon: const Icon(Icons.restore),
-                          label: const Text('Restaurar'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class EscanerScreen extends StatefulWidget {
-  const EscanerScreen({super.key});
-
-  @override
-  State<EscanerScreen> createState() => _EscanerScreenState();
-}
-
-class _EscanerScreenState extends State<EscanerScreen> {
-  bool _detectado = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Escanear código de barras')),
-      body: MobileScanner(
         onDetect: (capture) {
           if (_detectado) return;
           final barcodes = capture.barcodes;
